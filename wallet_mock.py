@@ -13,6 +13,9 @@ Every /wallet/* request is a POST with a JSON body and two headers:
   X-Timestamp: current Unix time in seconds
   X-Signature: hex HMAC-SHA256 of "<timestamp>.<raw body>" with the shared secret
 Full API description: docs/api.md
+
+Logs: readable text by default. LOG_FORMAT=json prints one JSON line per request
+(for Loki, CloudWatch and other log tools): python3 wallet_mock.py with LOG_FORMAT=json set.
 """
 import hashlib
 import hmac
@@ -20,12 +23,13 @@ import json
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 PORT = int(os.environ.get("WALLET_PORT", "8080"))
 SECRET = os.environ.get("WALLET_SECRET", "test-secret")
+LOG_FORMAT = os.environ.get("LOG_FORMAT", "text").lower()  # "text" for people, "json" for log tools
 MAX_CLOCK_SKEW = 300  # seconds: older or future timestamps are rejected (replay protection)
 
 # Business errors come back with HTTP 200 and a code in the "error" field,
@@ -41,6 +45,10 @@ ERRORS = {
 }
 
 lock = threading.Lock()
+
+# Notes ("already processed", "no bet in round ...") collected while one request is handled.
+# Each request runs in its own thread, so each thread keeps its own list.
+current_request = threading.local()
 
 
 def fresh_state():
@@ -65,7 +73,60 @@ state = fresh_state()
 # ---------- helpers ----------
 
 def log(message):
+    if LOG_FORMAT == "json":
+        # In JSON mode a note becomes part of the request's single log line (see log_request)
+        notes = getattr(current_request, "notes", None)
+        if notes is not None:
+            notes.append(message.strip().removeprefix("-> "))
+        return
     print(f"{datetime.now():%H:%M:%S} {message}", flush=True)
+
+
+def text_log(message):
+    """For lines that only the text log needs: in JSON mode the same facts are fields of the request line."""
+    if LOG_FORMAT != "json":
+        log(message)
+
+
+def log_json(**fields):
+    """Prints one log line as JSON. Empty fields are left out."""
+    entry = {"time": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+             "service": "wallet", **fields}
+    print(json.dumps({k: v for k, v in entry.items() if v not in (None, "", [])}), flush=True)
+
+
+def log_request(path, raw_body, status, result, simulate, started, delivered):
+    """The one JSON line per /wallet/* request: who, what, the result and how long it took."""
+    try:
+        body = json.loads(raw_body or "{}")
+        body = body if isinstance(body, dict) else {}
+    except ValueError:
+        body = {}
+    code = result.get("error")
+    if status >= 500 or not delivered:
+        level = "error"
+    elif status >= 400 or code != 0:
+        level = "warn"
+    else:
+        level = "info"
+    log_json(
+        level=level,
+        event="wallet_request",
+        endpoint=path.removeprefix("/wallet/"),
+        playerId=body.get("playerId") or result.get("playerId"),  # authenticate sends a token, the answer has the player
+        roundId=body.get("roundId"),
+        transactionId=body.get("transactionId"),
+        amount=body.get("amount"),
+        httpStatus=status,
+        errorCode=code if isinstance(code, int) else None,  # business code 0-6, only with HTTP 200
+        description=result.get("description") or result.get("error"),
+        balance=result.get("balance"),
+        currency=result.get("currency"),
+        durationMs=round((time.monotonic() - started) * 1000),
+        simulate=simulate,
+        clientGone=True if not delivered else None,  # the caller timed out before the answer came
+        notes=current_request.notes,
+    )
 
 
 def reply(code, **fields):
@@ -221,6 +282,7 @@ class Handler(BaseHTTPRequestHandler):
         pass  # we print our own, shorter log lines
 
     def send(self, status, body):
+        """Sends the answer. Returns False when the client was already gone."""
         data = json.dumps(body, indent=2).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -228,8 +290,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(data)
+            return True
         except (BrokenPipeError, ConnectionResetError):
             log("   -> client already closed the connection (timeout), but the operation WAS done")
+            return False
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -250,7 +314,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/admin/reset":
             with lock:
                 state = fresh_state()
-            log("POST /admin/reset -> state reset")
+            if LOG_FORMAT == "json":
+                log_json(level="info", event="reset")
+            else:
+                log("POST /admin/reset -> state reset")
             return self.send(200, {"status": "reset"})
 
         if path == "/debug/signature":
@@ -266,29 +333,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "not found"})
 
         simulate = (self.headers.get("X-Simulate") or "").lower()
-        log(f"POST {path} {raw_body}" + (f"  [X-Simulate: {simulate}]" if simulate else ""))
+        text_log(f"POST {path} {raw_body}" + (f"  [X-Simulate: {simulate}]" if simulate else ""))
 
+        current_request.notes = []
+        started = time.monotonic()
+        status, result = self.process(handler, raw_body, simulate)
+        delivered = self.send(status, result)
+        if LOG_FORMAT == "json":
+            log_request(path, raw_body, status, result, simulate, started, delivered)
+        current_request.notes = None
+
+    def process(self, handler, raw_body, simulate):
+        """Checks the request, runs the wallet operation. Returns (HTTP status, JSON answer)."""
         problem = check_signature(self.headers, raw_body)
         if problem:
-            log(f"   -> 401: {problem}")
-            return self.send(401, {"error": "unauthorized", "description": problem})
+            text_log(f"   -> 401: {problem}")
+            return 401, {"error": "unauthorized", "description": problem}
 
         try:
             params = json.loads(raw_body or "{}")
             if not isinstance(params, dict):
                 raise ValueError
         except ValueError:
-            log("   -> 400: body is not a JSON object")
-            return self.send(400, {"error": "bad_request", "description": "body must be a JSON object"})
+            text_log("   -> 400: body is not a JSON object")
+            return 400, {"error": "bad_request", "description": "body must be a JSON object"}
         params = {k: str(v) for k, v in params.items()}
 
         if simulate == "error500":
-            log("   -> 500, nothing processed")
-            return self.send(500, {"error": "internal_error"})
+            text_log("   -> 500, nothing processed")
+            return 500, {"error": "internal_error"}
 
         with lock:
             result = handler(params)
-        log(f"   -> error={result['error']} {result['description']}"
+        text_log(f"   -> error={result['error']} {result['description']}"
             + (f" balance={result['balance']}" if "balance" in result else ""))
 
         if simulate == "timeout":
@@ -296,12 +373,16 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(6)
         elif simulate == "slow":
             time.sleep(2)
-        self.send(200, result)
+        return 200, result
 
 
 if __name__ == "__main__":
-    print(f"Wallet mock on http://localhost:{PORT}  (secret: {SECRET}, stop: Ctrl+C)", flush=True)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)  # fails here if the port is busy
+    if LOG_FORMAT == "json":
+        log_json(level="info", event="started", port=PORT)
+    else:
+        print(f"Wallet mock on http://localhost:{PORT}  (secret: {SECRET}, stop: Ctrl+C)", flush=True)
     try:
-        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+        server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped")
