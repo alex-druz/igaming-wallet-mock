@@ -28,6 +28,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 PORT = int(os.environ.get("WALLET_PORT", "8080"))
+# 127.0.0.1 = only this computer can connect. In Docker it must be 0.0.0.0 (all network interfaces),
+# otherwise nothing outside the container reaches the wallet.
+HOST = os.environ.get("WALLET_HOST", "127.0.0.1")
 SECRET = os.environ.get("WALLET_SECRET", "test-secret")
 LOG_FORMAT = os.environ.get("LOG_FORMAT", "text").lower()  # "text" for people, "json" for log tools
 MAX_CLOCK_SKEW = 300  # seconds: older or future timestamps are rejected (replay protection)
@@ -377,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)  # fails here if the port is busy
+    server = ThreadingHTTPServer((HOST, PORT), Handler)  # fails here if the port is busy
     if LOG_FORMAT == "json":
         log_json(level="info", event="started", port=PORT)
     else:

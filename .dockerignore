@@ -1,0 +1,13 @@
+# Not needed inside the image: keeps it small and keeps local files out
+.git
+.github
+.venv
+.pytest_cache
+__pycache__
+.idea
+.vscode
+.env
+.DS_Store
+tests
+examples
+docs
