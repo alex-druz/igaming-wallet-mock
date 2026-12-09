@@ -35,6 +35,17 @@ python3 examples/play_round.py
 
 The server terminal shows every request and what the wallet did with it.
 
+### With Docker
+
+```bash
+docker build -t igaming-wallet-mock .
+docker run --rm -p 8080:8080 igaming-wallet-mock
+```
+
+The same wallet on the same port, now in a container: it listens on all interfaces (`WALLET_HOST=0.0.0.0`),
+writes JSON logs (see [Logs](#logs)) and runs as a non-root user. `docker ps` shows it as `healthy` once
+`/health` answers. Settings can be changed at start, for example `-e LOG_FORMAT=text` for readable logs.
+
 ## What it covers
 
 | Topic | How |
@@ -45,6 +56,7 @@ The server terminal shows every request and what the wallet did with it.
 | **Refunds** | Refund twice, refund before the bet, late bet after a refund |
 | **Failure simulation** | `X-Simulate: timeout`, `slow` or `error500` |
 | **Structured logs** | `LOG_FORMAT=json`: one JSON line per request, ready for Loki or CloudWatch |
+| **Docker** | A small image with a health check; CI builds it and plays a round against the container |
 | **Debugging** | `/debug/signature` shows what the server signs; `/admin/state` shows all balances and transactions |
 
 Full API description: [docs/api.md](docs/api.md)
@@ -126,6 +138,7 @@ The timeout test waits for the 6-second delay, so the full run takes about 7 sec
 
 ```
 wallet_mock.py         the server (Python standard library only)
+Dockerfile             the container image: JSON logs, health check, non-root user
 examples/play_round.py one game round as a provider would play it
 docs/api.md            API description, error codes, rules worth testing
 tests/conftest.py      starts the wallet for the tests and signs requests
@@ -144,7 +157,7 @@ tests/test_logs.py     the JSON log format
 - [x] Postman collection with signing in a pre-request script: [api-testing-postman](https://github.com/alex-druz/api-testing-postman)
 - [x] Playwright API tests in TypeScript: [playwright-tests](https://github.com/alex-druz/playwright-tests)
 - [x] Structured JSON logs (`LOG_FORMAT=json`)
-- [ ] Dockerfile
+- [x] Dockerfile with a health check, built and checked in CI
 - [ ] Logs in Loki and Grafana: dashboard and incident write-ups (separate repo: `wallet-monitoring`)
 - [ ] Same `transactionId` with a different amount should be rejected
 - [ ] Balance transfer model (money moved into the provider's wallet)

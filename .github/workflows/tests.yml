@@ -24,3 +24,41 @@ jobs:
 
       - name: Run tests
         run: pytest -v
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build -t igaming-wallet-mock .
+
+      - name: Start the container
+        run: docker run -d --name wallet -p 8080:8080 igaming-wallet-mock
+
+      # The HEALTHCHECK in the Dockerfile asks /health every 10 s
+      - name: Wait until Docker reports it healthy
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' wallet)
+            echo "health: $status"
+            [ "$status" = "healthy" ] && exit 0
+            sleep 1
+          done
+          exit 1
+
+      # A real round from outside the container: proves the port and WALLET_HOST work
+      - name: Play one round against the container
+        run: python3 examples/play_round.py
+
+      # The container writes JSON logs: every line must parse
+      - name: Check the logs are JSON
+        run: |
+          docker logs wallet
+          docker logs wallet | python3 -c "import json, sys; [json.loads(line) for line in sys.stdin]; print('all log lines are JSON')"
+
+      - name: Stop the container
+        if: always()
+        run: docker stop wallet
