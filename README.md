@@ -158,7 +158,7 @@ tests/test_logs.py     the JSON log format
 - [x] Playwright API tests in TypeScript: [playwright-tests](https://github.com/alex-druz/playwright-tests)
 - [x] Structured JSON logs (`LOG_FORMAT=json`)
 - [x] Dockerfile with a health check, built and checked in CI
-- [ ] Logs in Loki and Grafana: dashboard and incident write-ups (separate repo: `wallet-monitoring`)
+- [x] Logs in Loki and Grafana, dashboard and incident write-ups: [wallet-monitoring](https://github.com/alex-druz/wallet-monitoring)
 - [ ] Same `transactionId` with a different amount should be rejected
 - [ ] Balance transfer model (money moved into the provider's wallet)
 
