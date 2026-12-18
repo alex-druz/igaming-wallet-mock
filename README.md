@@ -14,12 +14,12 @@ signed requests, retries, timeouts and refunds.
 
 ## Why I built it
 
-I decided to build a small example of what I do every day at work: testing game integrations with
-casino operators. Building it myself helps me understand the technical details better, and the important
-errors that can happen in this work: timeouts, duplicate requests, refunds that arrive before the bet.
+I wanted a small wallet of my own to learn on. Building it myself helps me understand the technical
+details of game integrations better, and the important errors that any wallet API has to handle: timeouts, duplicate requests, refunds that arrive before the bet.
 Understanding them is what lets me give platforms and players the best service, and prevent these errors
 before they reach production.
-I designed the scenarios from real integration cases and built the code with an AI coding assistant.
+The scenarios are common failures of any payment-like API. I designed them myself and built the code with
+an AI coding assistant.
 
 ## Quick start
 
@@ -164,5 +164,6 @@ tests/test_logs.py     the JSON log format
 
 ## Note
 
-All players, tokens and data here are made up. This is a learning project and is not based on
-any company's real API.
+All players, tokens and data here are made up. This is a personal learning project. The design is
+my own, built on widely known patterns (signed requests, idempotency, retries). It does not show how any employer's
+or operator's system works, and contains no code, documentation or data from one.
