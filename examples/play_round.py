@@ -4,7 +4,7 @@
 Start the mock first:   python3 wallet_mock.py
 Then in another tab:    python3 examples/play_round.py
 
-Steps: authenticate -> balance -> bet -> same bet again (retry) -> win -> refund
+Steps: authenticate -> balance -> bet -> same bet again (retry) -> win
 """
 import hashlib
 import hmac

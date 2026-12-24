@@ -16,8 +16,7 @@ signed requests, retries, timeouts and refunds.
 
 I wanted a small wallet of my own to learn on. Building it myself helps me understand the technical
 details of game integrations better, and the important errors that any wallet API has to handle: timeouts, duplicate requests, refunds that arrive before the bet.
-Understanding them is what lets me give platforms and players the best service, and prevent these errors
-before they reach production.
+Understanding them helps me catch these errors before they reach production.
 The scenarios are common failures of any payment-like API. I designed them myself and built the code with
 an AI coding assistant.
 
@@ -53,7 +52,7 @@ writes JSON logs (see [Logs](#logs)) and runs as a non-root user. `docker ps` sh
 | **Request signing** | HMAC-SHA256 of `timestamp.body` in the `X-Signature` header |
 | **Replay protection** | Requests with a timestamp older than 5 minutes are rejected |
 | **Idempotency** | The same `transactionId` is processed only once; retries return the first response |
-| **Refunds** | Refund twice, refund before the bet, late bet after a refund |
+| **Refunds** | Refund twice, refund before the bet, late bet or win after a refund, refund for another player |
 | **Failure simulation** | `X-Simulate: timeout`, `slow` or `error500` |
 | **Structured logs** | `LOG_FORMAT=json`: one JSON line per request, ready for Loki or CloudWatch |
 | **Docker** | A small image with a health check; CI builds it and plays a round against the container |
@@ -122,11 +121,13 @@ pip install -r requirements-dev.txt
 pytest -v
 ```
 
-Covered so far (14 tests):
+Covered so far (20 tests):
 
-- **Bets:** a bet takes money, a retried bet is not charged twice, a bet without enough money is rejected
+- **Bets:** a bet takes money, a retried bet is not charged twice, a bet without enough money is rejected,
+  so are a used `transactionId` with another amount and an amount that is not a number
 - **Wins:** a win pays the amount, a win without a bet in the round is rejected
-- **Refunds:** a refund twice returns the money once, a refund before the bet blocks the late bet
+- **Refunds:** a refund twice returns the money once, a refund before the bet blocks the late bet, a refund
+  with another player's id is rejected, a bet or a win that comes after the refund moves no money
 - **Security:** a wrong signature and an expired timestamp are rejected
 - **Timeout:** a bet that timed out is still taken, and a retry does not charge again
 - **JSON logs:** one line per request with the right fields; business errors and bad signatures are
@@ -160,7 +161,8 @@ tests/test_logs.py     the JSON log format
 - [x] Dockerfile with a health check, built and checked in CI
 - [x] Logs in Loki and Grafana, dashboard and incident write-ups: [wallet-monitoring](https://github.com/alex-druz/wallet-monitoring)
 - [x] Plays operator A for an integration adapter in TypeScript: [wallet-adapter](https://github.com/alex-druz/wallet-adapter)
-- [ ] Same `transactionId` with a different amount should be rejected
+- [x] Same `transactionId` with a different amount is rejected
+- [x] A refund must belong to the player who made the bet; no win after a refund
 - [ ] Balance transfer model (money moved into the provider's wallet)
 
 ## Note
