@@ -98,10 +98,15 @@ Cancels a bet and returns its amount. `transactionId` is the **bet's** id.
 
 - **Idempotency.** The same `transactionId` sent twice is processed once. The second call returns the
   first response and does not charge or pay again. This is what makes retries after a timeout safe.
+- **Same id, another transaction.** A `transactionId` that was already used with another player, round, amount
+  or type is rejected with `error: 4`.
 - **Refund twice** returns OK and does not change the balance again.
 - **Refund before the bet.** A refund for a bet the wallet never saw returns OK with no balance change,
   and a bet that arrives later with that `transactionId` is rejected with `error: 6`.
-- **Win without a bet** in the round is rejected with `error: 5`.
+- **Bet repeated after its refund** is rejected with `error: 6`, no money is taken.
+- **Refund for another player.** A refund must have the `playerId` of the bet, otherwise `error: 5`.
+- **Win without a bet** of this player in the round is rejected with `error: 5`.
+- **Win after the refund.** If every bet of the player in the round was refunded, the win is rejected with `error: 6`.
 
 ## Failure simulation
 

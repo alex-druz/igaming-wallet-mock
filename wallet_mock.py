@@ -20,6 +20,7 @@ Logs: readable text by default. LOG_FORMAT=json prints one JSON line per request
 import hashlib
 import hmac
 import json
+import math
 import os
 import threading
 import time
@@ -137,7 +138,20 @@ def reply(code, **fields):
 
 
 def money(value):
-    return round(float(value), 2)
+    number = float(value)
+    if not math.isfinite(number):  # float() also accepts "nan" and "inf"
+        raise ValueError("amount must be a normal number")
+    return round(number, 2)
+
+
+def is_same(known, kind, p):
+    """Is this a repeat of a transaction we already have, or another one with the same id?"""
+    try:
+        amount = money(p["amount"])
+    except ValueError:
+        return False
+    return (known["type"], known["playerId"], known["roundId"], known["amount"]) == (
+        kind, p["playerId"], p["roundId"], amount)
 
 
 def has(params, *keys):
@@ -193,6 +207,12 @@ def bet(p):
         if known["type"] == "cancelled-before-bet":
             log(f"   -> {tx_id} was already refunded, rejecting the late bet")
             return reply(6)
+        if not is_same(known, "bet", p):
+            log(f"   -> {tx_id} was used for another transaction, rejecting")
+            return reply(4)
+        if known["refunded"]:
+            log(f"   -> {tx_id} was already refunded, rejecting the repeated bet")
+            return reply(6)
         log(f"   -> {tx_id} already processed, returning the same response (no second charge)")
         return known["response"]
     player = state["players"].get(p["playerId"])
@@ -220,14 +240,22 @@ def win(p):
     tx_id = p["transactionId"]
     known = state["transactions"].get(tx_id)
     if known:
+        if known["type"] == "cancelled-before-bet" or not is_same(known, "win", p):
+            log(f"   -> {tx_id} was used for another transaction, rejecting")
+            return reply(4)
         log(f"   -> {tx_id} already processed, returning the same response (no second payout)")
         return known["response"]
     player = state["players"].get(p["playerId"])
     if not player:
         return reply(2)
-    if p["roundId"] not in state["rounds"]:
+    bets = [state["transactions"][bet_id] for bet_id in state["rounds"].get(p["roundId"], [])]
+    bets = [bet for bet in bets if bet["playerId"] == p["playerId"]]
+    if not bets:
         log(f"   -> no bet in round {p['roundId']}, rejecting the win")
         return reply(5)
+    if all(bet["refunded"] for bet in bets):
+        log(f"   -> the bet in round {p['roundId']} was refunded, rejecting the win")
+        return reply(6)
     try:
         amount = money(p["amount"])
     except ValueError:
@@ -258,6 +286,12 @@ def refund(p):
         state["transactions"][tx_id] = {"type": "cancelled-before-bet", "playerId": p["playerId"],
                                         "amount": 0, "response": response}
         return response
+    if known["playerId"] != p["playerId"]:
+        log(f"   -> {tx_id} belongs to another player, rejecting the refund")
+        return reply(5)
+    if known["type"] == "cancelled-before-bet":
+        log(f"   -> bet {tx_id} already refunded, balance unchanged")
+        return known["response"]
     if known["type"] != "bet":
         return reply(4)
     if known["refunded"]:
